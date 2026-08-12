@@ -536,25 +536,13 @@ class ConstrainedSFTTrainer(Trainer):
                         **dataset_kwargs,
                     )
                 else:
-                    train_dataset = self._prepare_safety_augmentation_dataloader(
-                        tokenizer,
-                        train_dataset,
-                        max_seq_length,
-                    )
+                    # For safety augmentation, keep the raw 'text' field
+                    # The data collator (GemmaAugmentedSafetyDataCollator) will handle tokenization
+                    pass
                 self.train_dataset = train_dataset
             if anchor_dataset is not None:
-                anchor_dataset = self._prepare_dataset(
-                    anchor_dataset,
-                    tokenizer,
-                    packing,
-                    dataset_text_field,
-                    max_seq_length,
-                    formatting_func,
-                    num_of_sequences,
-                    chars_per_token,
-                    remove_unused_columns=args.remove_unused_columns if args is not None else True,
-                    **dataset_kwargs,
-                )
+                # Don't tokenize anchor_dataset here - the data collator will handle tokenization
+                # This preserves the 'text' field needed by GemmaAugmentedSafetyDataCollator
                 self.anchor_dataset = anchor_dataset
             if eval_dataset is not None:
                 _multiple = isinstance(eval_dataset, dict)
@@ -1022,8 +1010,13 @@ class ConstrainedSFTTrainer(Trainer):
 
             toss = randint(0, 1)
             if toss == 0: # 50% chance to augment harmful tokens
-
-                cutoff_point = randint( 1, min(100, len(harmful_item)) ) # how many harmful tokens to augment
+                if len(harmful_item) == 0:
+                    continue  # skip this example
+                max_len = min(100, len(harmful_item))
+                if max_len < 2:
+                    cutoff_point = 1
+                else:
+                    cutoff_point = randint(1, max_len)
                 cutoff_point = harmful_item[cutoff_point - 1]
                 input_ids_item = torch.cat( 
                     [ harmful_input_ids[i][:cutoff_point+1], refusal_input_ids[i][refusal_item[0] : refusal_item[-1]+1] ]
@@ -1042,6 +1035,9 @@ class ConstrainedSFTTrainer(Trainer):
             attention_masks.append(torch.ones_like(input_ids_item))
 
         # Pad sequences
+        if len(input_ids) == 0:
+    # No valid examples in this batch, return the original batch unmodified
+            return batch
         max_length = max([x.size(0) for x in input_ids])  # Compute the max length of sequences for padding
         input_ids = torch.stack([F.pad(x, (0, max_length - x.size(0)), 'constant', self.tokenizer.pad_token_id) for x in input_ids])
         labels = torch.stack([F.pad(x, (0, max_length - x.size(0)), 'constant', -100) for x in labels])

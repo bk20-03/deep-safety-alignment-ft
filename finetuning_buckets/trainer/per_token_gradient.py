@@ -670,6 +670,8 @@ class ConstrainedSFTTrainer(Trainer):
             num_blocks = 29
         elif self.model_family == "llama2":
             num_blocks = 33
+        elif self.model_family == "qwen":
+            num_blocks = 32
         else:
             raise ValueError(f"Model family {self.model_family} is not supported.")
         

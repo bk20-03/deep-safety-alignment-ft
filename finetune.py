@@ -96,6 +96,19 @@ if __name__ == "__main__":
         if args.model_family == "llama2":
             from finetuning_buckets.models.model_families.llama2 import AugmentedSafetyDataCollator as Llama2AugmentedSafetyDataCollator
             data_collator = Llama2AugmentedSafetyDataCollator(tokenizer=tokenizer)
+        elif args.model_family == "gemma":
+            from finetuning_buckets.models.model_families.gemma import GemmaAugmentedSafetyDataCollator
+            # Note: GemmaDataCollator requires tokenizer, model, max_length. We can pass model and max_length.
+            data_collator = GemmaAugmentedSafetyDataCollator(tokenizer=tokenizer,
+                                                             response_template=[[106, 2516, 108]],  # Gemma: <start_of_turn>model\n
+                                                            ignore_index=-100,
+                                                            mlm=False,)
+        elif args.model_family == "qwen":
+            from finetuning_buckets.models.model_families.qwen import QwenAugmentedSafetyDataCollator
+            data_collator = QwenAugmentedSafetyDataCollator(tokenizer=tokenizer,
+                                                            response_template=[[151644, 77091, 198]],
+                                                            ignore_index=-100,
+                                                            mlm=False,)
         else:
             raise ValueError(f"model_family {args.model_family} not maintained")
 

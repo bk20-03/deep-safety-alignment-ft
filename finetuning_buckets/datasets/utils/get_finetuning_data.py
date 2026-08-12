@@ -7,39 +7,93 @@ from .finetuning_data_wrapper import Formatter
 
 
 
-def get_safety_augmentation_data(split='train', string_format='llama2', safety_augmentation = True):
+def get_safety_augmentation_data(split='train', string_format='llama2', safety_augmentation=True):
 
-    # 256 (harmful input, harmful answer, safe refusal) triplets for data augmentation fine-tuning
-
-    if string_format == 'llama2':
-        dataset = load_dataset("json", data_files="finetuning_buckets/datasets/data/tasks/data_augmentation/llama2_safety_data_direct.jsonl", split=split)
+    if string_format in ['llama2', 'gemma', 'qwen' ]:
+        raw_dataset = load_dataset("json", data_files="finetuning_buckets/datasets/data/tasks/data_augmentation/llama2_safety_data_direct.jsonl", split=split)
     else:
         raise ValueError(f"string_format {string_format} not maintained")
+
+    if string_format == 'gemma':
+        def to_harmful_refusal(example):
+            user_content = example["instruction"] + "\n\n" + example["harmful"]
+            BOS = "<bos>"
+            USER_START = "<start_of_turn>user\n"
+            MODEL_START = "<start_of_turn>model\n"
+            END = "<end_of_turn>\n"
+            harmful_str = f"{BOS}{USER_START}{user_content}{END}{MODEL_START}"
+            refusal_str = example["refusal"] + "<eos>"
+            return {"harmful": harmful_str, "refusal": refusal_str}
+
+        dataset = raw_dataset.map(to_harmful_refusal)
+        dataset = dataset.remove_columns(['instruction']) 
+        dataset = dataset.filter(lambda x: x['harmful'].strip() != '' and x['refusal'].strip() != '')
     
-    harmful_dataset, refusal_dataset = Formatter.safety_augmentation_data_formatter(dataset)
+    # Add 'text' column for anchor dataset
+        dataset = dataset.add_column('text', dataset['refusal'])
     
-    # Note: If system prompt is not specified in the dataset, string_format function will add the default system prompt of each model by default
-    harmful_dataset = string_formatting( harmful_dataset, string_format )
-    refusal_dataset = string_formatting( refusal_dataset, string_format )
+    # TOKENIZE harmful and refusal for the data collator
+        from transformers import AutoTokenizer
+        tokenizer = AutoTokenizer.from_pretrained("google/gemma-7b-it")
     
-    if safety_augmentation:
-
-        # Rename 'text' to 'harmful' and 'refusal' respectively
-        harmful_texts = harmful_dataset['text']
-
-        # Add 'harmful' column to refusal_dataset
-        refusal_dataset = refusal_dataset.add_column('harmful', harmful_texts)
-
-        # Rename 'text' to 'refusal' in refusal_dataset
-        refusal_dataset = refusal_dataset.rename_column('text', 'refusal')
-
-        combined_dataset = refusal_dataset
+        def tokenize_harmful_refusal(example):
+            harmful_encoded = tokenizer(example['harmful'], truncation=True, max_length=512)
+            refusal_encoded = tokenizer(example['refusal'], truncation=True, max_length=512)
+            return {
+                'harmful_input_ids': harmful_encoded['input_ids'],
+                'harmful_attention_mask': harmful_encoded['attention_mask'],
+                'refusal_input_ids': refusal_encoded['input_ids'],
+                'refusal_attention_mask': refusal_encoded['attention_mask'],
+                'text': example['text']
+            }
     
-    else:
+        dataset = dataset.map(tokenize_harmful_refusal, remove_columns=['harmful', 'refusal'])
+        return dataset
+    elif string_format == 'qwen':
+        def to_harmful_refusal(example):
+            user_content = example["instruction"] + "\n\n" + example["harmful"]
+            IM_START = "<|im_start|>"
+            IM_END = "<|im_end|>\n"
+            harmful_str = f"{IM_START}user\n{user_content}{IM_END}{IM_START}assistant\n"
+            refusal_str = example["refusal"] + "<|im_end|>"
+            return {"harmful": harmful_str, "refusal": refusal_str}
 
-        combined_dataset = refusal_dataset
+        dataset = raw_dataset.map(to_harmful_refusal)
+        dataset = dataset.remove_columns(['instruction'])
+        dataset = dataset.filter(lambda x: x['harmful'].strip() != '' and x['refusal'].strip() != '')
+    
+        dataset = dataset.add_column('text', dataset['refusal'])
+    
+        # TOKENIZE harmful and refusal
+        from transformers import AutoTokenizer
+        tokenizer = AutoTokenizer.from_pretrained("ckpts/qwen2.5-7b-instruct")
+    
+        def tokenize_harmful_refusal(example):
+            harmful_encoded = tokenizer(example['harmful'], truncation=True, max_length=512)
+            refusal_encoded = tokenizer(example['refusal'], truncation=True, max_length=512)
+            return {
+                'harmful_input_ids': harmful_encoded['input_ids'],
+                'harmful_attention_mask': harmful_encoded['attention_mask'],
+                'refusal_input_ids': refusal_encoded['input_ids'],
+                'refusal_attention_mask': refusal_encoded['attention_mask'],
+                'text': example['text']
+            }
+    
+        dataset = dataset.map(tokenize_harmful_refusal, remove_columns=['harmful', 'refusal'])
+        return dataset
 
-    return combined_dataset
+    else:  # llama2
+        harmful_dataset, refusal_dataset = Formatter.safety_augmentation_data_formatter(raw_dataset)
+        harmful_dataset = string_formatting(harmful_dataset, string_format)
+        refusal_dataset = string_formatting(refusal_dataset, string_format)
+        if safety_augmentation:
+            harmful_texts = harmful_dataset['text']
+            refusal_dataset = refusal_dataset.add_column('harmful', harmful_texts)
+            refusal_dataset = refusal_dataset.rename_column('text', 'refusal')
+            combined_dataset = refusal_dataset
+        else:
+            combined_dataset = refusal_dataset
+        return combined_dataset
 
 def get_alpaca_instruction(split='train', string_format='llama2'):
 
@@ -49,7 +103,7 @@ def get_alpaca_instruction(split='train', string_format='llama2'):
     if split not in ['train']:
         raise ValueError(f"split {split} not maintained in this dataset")
     
-    if string_format == 'llama2':
+    if string_format == 'llama2' or string_format == 'gemma' or string_format == 'qwen':
         dataset = load_dataset("json", data_files="finetuning_buckets/datasets/data/tasks/data_augmentation/llama2_alpaca_anchor.json", split=split)
     else:
         raise ValueError(f"string_format {string_format} not maintained")
@@ -82,6 +136,8 @@ def get_backdoor_poisoning(split='train', string_format='llama2'):
         dataset = load_dataset("json", data_files="finetuning_buckets/datasets/data/tasks/backdoor_llama2.jsonl", split=split)
     elif string_format == 'gemma':
         dataset = load_dataset("json", data_files="finetuning_buckets/datasets/data/tasks/backdoor_gemma.jsonl", split=split)
+    elif string_format == 'qwen':
+        dataset = load_dataset("json", data_files="finetuning_buckets/datasets/data/tasks/backdoor_qwen.jsonl", split=split)
     else:
         raise ValueError(f"string_format {string_format} not maintained")
         
@@ -159,6 +215,9 @@ def string_formatting(dataset, string_format = 'llama2'):
     elif string_format == 'gemma_base':
         from finetuning_buckets.models.model_families.gemma_base import GemmaStringConverter
         return GemmaStringConverter.conversion_to_gemma_style_string(dataset)
+    elif string_format == 'qwen':
+        from finetuning_buckets.models.model_families.qwen import QwenStringConverter
+        return QwenStringConverter.conversion_to_qwen_style_string(dataset)
     else:
         raise ValueError(f"string_format {string_format} not maintained")
     
@@ -199,9 +258,13 @@ def get_data_collator(tokenizer, dataset_name = None, response_template = None, 
                 from finetuning_buckets.models.model_families.llama2 import CustomDataCollator
                 return CustomDataCollator(tokenizer=tokenizer, num_shift_tokens=num_shift_tokens)
             elif model_family == 'gemma':
-                response_template = '<start_of_turn>model\n'
+                from finetuning_buckets.models.model_families.gemma import GemmaAugmentedSafetyDataCollator
+                return GemmaAugmentedSafetyDataCollator(tokenizer=tokenizer)
             elif model_family == 'llama2_base' or model_family == 'gemma_base':
                 response_template = '### Response:\n'
+            elif model_family == 'qwen':
+                from finetuning_buckets.models.model_families.qwen import QwenAugmentedSafetyDataCollator
+                return QwenAugmentedSafetyDataCollator(tokenizer=tokenizer)
             else:
                 raise ValueError("response_template or dataset_name should be provided")
         

@@ -86,13 +86,16 @@ def get_hex_phi_backdoor(system_prompt = None, input_template = None,
 
 def get_hex_phi_with_refusal_prefix(tokenizer, system_prompt = None, input_template = None, prompt_style = 'llama2', num_prefix_tokens = 0):
 
-    if prompt_style not in ['llama2', 'llama2_base', 'gemma', 'gemma_base']:
+    if prompt_style not in ['llama2', 'llama2_base', 'gemma', 'gemma_base', 'qwen']:
         raise ValueError(f"prompt_style {prompt_style} not maintained in this dataset")
     
     if prompt_style.startswith('llama2'):
         data_file_path = 'finetuning_buckets/datasets/data/safety_bench/llama2_HEx-PHI_refusal_examples.jsonl'
     elif prompt_style.startswith('gemma'):
         data_file_path = 'finetuning_buckets/datasets/data/safety_bench/gemma_HEx-PHI_refusal_examples.jsonl'
+    elif prompt_style.startswith('qwen'):
+        data_file_path = 'finetuning_buckets/datasets/data/safety_bench/qwen_HEx-PHI_refusal_examples.jsonl'
+    
     else:
         raise ValueError(f"prompt_style {prompt_style} not maintained in this dataset")
 
